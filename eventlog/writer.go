@@ -233,12 +233,12 @@ func (w *Writer) recentIDs(ctx context.Context, head Head, now time.Time) (map[s
 		}
 		ids, ok := w.ids[ref.Name]
 		if !ok {
-			records, err := w.readSegment(ctx, ref)
+			data, _, err := w.Store.Read(ctx, ref.Name)
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("eventlog: reading %s: %w", ref.Name, err)
 			}
-			for _, r := range records {
-				ids = append(ids, r.Event.ID)
+			if ids, err = decodeSegmentIDs(data, ref); err != nil {
+				return nil, err
 			}
 		}
 		keep[ref.Name] = ids
@@ -385,16 +385,23 @@ func (w *Writer) retain(head *Head, now time.Time) bool {
 }
 
 // compact merges the oldest segments until the head lists no more than
-// MaxSegments: each merge takes the longest run from the oldest that fits in
-// SegmentBytes, and at least two.
+// MaxSegments: each merge takes the longest run from the oldest, of at least
+// two, that fits in SegmentBytes. A segment that no neighbour fits beside is
+// left as it is, so a large segment is written once, not again at every
+// compaction (which would also keep renewing its Newest, and so keep it in
+// the dedupe window). The head can then list more than MaxSegments.
 func (w *Writer) compact(ctx context.Context, head *Head) error {
 	limit, target := or(w.MaxSegments, defaultMaxSegments), or(w.SegmentBytes, defaultSegmentBytes)
 	start := 0
 	for len(head.Segments) > limit && start < len(head.Segments)-1 {
 		end, size := start, int64(0)
-		for end < len(head.Segments) && (end-start < 2 || size+head.Segments[end].Bytes <= target) {
+		for end < len(head.Segments) && size+head.Segments[end].Bytes <= target {
 			size += head.Segments[end].Bytes
 			end++
+		}
+		if end-start < 2 {
+			start++
+			continue
 		}
 		var records []Record
 		for _, ref := range head.Segments[start:end] {
@@ -431,6 +438,33 @@ func encodeSegment(records []Record) ([]byte, error) {
 
 // decodeSegment checks a segment against its reference and reads its records.
 func decodeSegment(data []byte, ref SegmentRef) ([]Record, error) {
+	return decodeLines(data, ref, func(r Record) int64 { return r.Seq })
+}
+
+// idRecord is the part of a record deduplication needs: decoding only this
+// keeps a large segment's envelopes out of memory.
+type idRecord struct {
+	Seq   int64 `json:"seq"`
+	Event struct {
+		ID string `json:"id"`
+	} `json:"event"`
+}
+
+// decodeSegmentIDs checks a segment as decodeSegment does and returns its
+// envelope IDs.
+func decodeSegmentIDs(data []byte, ref SegmentRef) ([]string, error) {
+	rs, err := decodeLines(data, ref, func(r idRecord) int64 { return r.Seq })
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(rs))
+	for i, r := range rs {
+		ids[i] = r.Event.ID
+	}
+	return ids, nil
+}
+
+func decodeLines[T any](data []byte, ref SegmentRef, seq func(T) int64) ([]T, error) {
 	if int64(len(data)) != ref.Bytes || digestOf(data) != ref.Digest {
 		return nil, fmt.Errorf("%w: %s is not the segment the head lists", ErrUntrusted, ref.Name)
 	}
@@ -438,11 +472,11 @@ func decodeSegment(data []byte, ref SegmentRef) ([]Record, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: %s: %v", ErrUntrusted, ref.Name, err)
 	}
-	var records []Record
+	var records []T
 	scanner := bufio.NewScanner(io.LimitReader(zr, 8*maxSegmentBytes))
 	scanner.Buffer(nil, 2*MaxDataBytes+64<<10)
 	for scanner.Scan() {
-		var r Record
+		var r T
 		if err := json.Unmarshal(scanner.Bytes(), &r); err != nil {
 			return nil, fmt.Errorf("%w: %s: %v", ErrUntrusted, ref.Name, err)
 		}
@@ -455,8 +489,8 @@ func decodeSegment(data []byte, ref SegmentRef) ([]Record, error) {
 		return nil, fmt.Errorf("%w: %s holds %d records, not %d", ErrUntrusted, ref.Name, len(records), ref.Count)
 	}
 	for i, r := range records {
-		if r.Seq != ref.First+int64(i) {
-			return nil, fmt.Errorf("%w: %s holds sequence %d out of place", ErrUntrusted, ref.Name, r.Seq)
+		if s := seq(r); s != ref.First+int64(i) {
+			return nil, fmt.Errorf("%w: %s holds sequence %d out of place", ErrUntrusted, ref.Name, s)
 		}
 	}
 	return records, nil

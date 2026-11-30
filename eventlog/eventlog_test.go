@@ -278,6 +278,35 @@ func TestCompactionKeepsEveryRecord(t *testing.T) {
 	}
 }
 
+// A segment already over SegmentBytes is never merged again: rewriting it at
+// every compaction kept a large segment in memory and in the dedupe window.
+func TestCompactionLeavesALargeSegmentAlone(t *testing.T) {
+	e := newEnv(t)
+	e.writer.MaxSegments = 3
+	e.writer.SegmentBytes = 1000
+	var flood []event.Envelope
+	for i := 0; i < 300; i++ {
+		flood = append(flood, ev(fmt.Sprint("f", i), "market.bundle.published@1", fmt.Sprint("b", i), `{}`))
+	}
+	big := e.append(flood...).Head.Segments[0]
+	if big.Bytes <= 1000 {
+		t.Fatalf("the flood's segment is only %d bytes", big.Bytes)
+	}
+	for i := 1; i <= 8; i++ {
+		e.now = e.now.Add(time.Minute)
+		r := e.append(ev(fmt.Sprint("e", i), "market.bundle.published@1", fmt.Sprint("c", i), `{}`))
+		if r.Head.Segments[0] != big {
+			t.Fatalf("after %d appends the large segment was rewritten: %+v", i, r.Head.Segments[0])
+		}
+		if len(r.Head.Segments) > 4 {
+			t.Fatalf("after %d appends the head lists %d segments", i, len(r.Head.Segments))
+		}
+	}
+	if b := e.next(eventlog.Cursor{Revision: 1, Seq: 299}); b.Reset || ids(b.Records) != "f299,e1,e2,e3,e4,e5,e6,e7,e8" {
+		t.Fatalf("after compaction = reset %v, %q", b.Reset, ids(b.Records))
+	}
+}
+
 func TestHeadIsRefreshedWithoutEvents(t *testing.T) {
 	e := newEnv(t)
 	if r := e.append(); !r.Wrote || r.Head.Revision != 1 || r.Head.First != 1 || r.Head.Last != 0 {
