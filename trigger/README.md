@@ -8,6 +8,6 @@ Filters support eq, ends_with, exists, all, any and not. Paths address envelope 
 
 ## Implementation status
 
-- Implemented: matching, mapping, scoped deduplication, causation suppression, clocks, atomic journal, exclusive lock, restart recovery and explicit attempts.
+- Implemented: matching, mapping, scoped deduplication, causation suppression (a binding never admits a fact its own work caused; a chain has no other length limit), clocks, atomic journal, exclusive lock, restart recovery and explicit attempts.
 - Host-owned: schema checking, bounded workers, execution, authorization and source adapters.
 - Journal uses atomic JSON snapshots; hosts should provision storage for retained event history. No automatic retention or distributed coordinator is provided.

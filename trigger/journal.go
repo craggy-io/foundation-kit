@@ -237,7 +237,10 @@ func admit(s *journalState, b Binding, e event.Envelope) {
 	if b.Spec.Clock != nil && e.Subject != b.ID {
 		return
 	}
-	if b.Disabled || b.Scope != e.Scope || slices.Contains(e.Causation, b.ID) || len(e.Causation) >= 16 {
+	// A binding never admits a fact its own work caused, however far back in
+	// the chain: that stops a loop. A chain has no other length limit; it
+	// can't be longer than the bindings there are.
+	if b.Disabled || b.Scope != e.Scope || slices.Contains(e.Causation, b.ID) {
 		return
 	}
 	input, match, err := b.Spec.Match(e)
