@@ -17,7 +17,7 @@ func TestDurableAdmission(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := event.Envelope{ID: "upload-1", Type: "files.created@1", Source: "files", Scope: "one", Time: time.Now().UTC(), Data: json.RawMessage(`{"id":"a","name":"a.SO","digest":"abc"}`)}
+	e := event.Envelope{ID: "upload-1", Type: "files.created@1", Source: "files", Scope: "one", Time: time.Now().UTC(), Tracks: []string{"campaign:trial"}, Data: json.RawMessage(`{"id":"a","name":"a.SO","digest":"abc"}`)}
 	spec := trigger.Spec{Event: e.Type, Where: trigger.Predicate{Op: "ends_with", Path: "data.name", Value: json.RawMessage(`".so"`)}, Input: map[string]trigger.Mapping{"subject": {Path: "data.id"}}, Deduplicate: []string{"data.id", "data.digest"}}
 	if err := j.Replace(t.Context(), []trigger.Binding{{ID: "inspect", Target: "analyse", Scope: "one", Spec: spec}}); err != nil {
 		t.Fatal(err)
@@ -37,6 +37,9 @@ func TestDurableAdmission(t *testing.T) {
 	d := rows[0]
 	j = recoverAdmission(t, j, path, d)
 	defer j.Close()
+	if got := j.List("one"); len(got) != 1 || len(got[0].Event.Tracks) != 1 || got[0].Event.Tracks[0] != "campaign:trial" {
+		t.Fatalf("durable event provenance: %+v", got)
+	}
 	e.ID = "upload-2"
 	if err := j.Publish(t.Context(), e); err != nil {
 		t.Fatal(err)

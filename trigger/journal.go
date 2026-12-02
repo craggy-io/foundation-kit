@@ -220,6 +220,7 @@ func (j *Journal) Publish(ctx context.Context, e event.Envelope) error {
 				continue
 			}
 			old.Causation = e.Causation // host-derived metadata may differ on an acknowledged retry
+			old.Tracks = e.Tracks
 			if !equalJSON(old, e) {
 				return fmt.Errorf("trigger: event identity reused with different content")
 			}
@@ -339,6 +340,7 @@ func cloneBinding(b Binding) Binding {
 
 func cloneDelivery(d Delivery) Delivery {
 	d.Event.Causation = slices.Clone(d.Event.Causation)
+	d.Event.Tracks = slices.Clone(d.Event.Tracks)
 	d.Event.Data = slices.Clone(d.Event.Data)
 	d.Input = slices.Clone(d.Input)
 	return d
