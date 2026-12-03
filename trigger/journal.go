@@ -20,18 +20,22 @@ import (
 
 // Binding connects a trigger to an opaque target in one host-established scope.
 type Binding struct {
-	Revision string `json:"revision,omitempty"`
-	ID       string `json:"id"`
-	Target   string `json:"target"`
-	Scope    string `json:"scope"`
-	Spec     Spec   `json:"spec"`
-	Disabled bool   `json:"disabled,omitempty"`
+	// Metadata is execution context supplied by the host, copied at admission.
+	Metadata json.RawMessage `json:"metadata,omitempty"`
+	Revision string          `json:"revision,omitempty"`
+	ID       string          `json:"id"`
+	Target   string          `json:"target"`
+	Scope    string          `json:"scope"`
+	Spec     Spec            `json:"spec"`
+	Disabled bool            `json:"disabled,omitempty"`
 }
 
 // Delivery pins the event, input and target admitted together. Running work is
 // restored as interrupted; hosts must resume with the same RunID, never replay
 // an uncertain side effect as a fresh attempt automatically.
 type Delivery struct {
+	// Metadata is the binding metadata pinned for this attempt.
+	Metadata json.RawMessage `json:"metadata,omitempty"`
 	Revision string          `json:"revision,omitempty"`
 	ID       string          `json:"id"`
 	Binding  string          `json:"binding"`
@@ -256,7 +260,7 @@ func admit(s *journalState, b Binding, e event.Envelope) {
 	if _, exists := s.Deliveries[id]; exists {
 		return
 	}
-	d := Delivery{Revision: b.Revision, ID: id, Binding: b.ID, Target: b.Target, Scope: b.Scope, Event: e, Input: input, Status: "ready", Attempt: 1, Created: time.Now().UTC()}
+	d := Delivery{Metadata: b.Metadata, Revision: b.Revision, ID: id, Binding: b.ID, Target: b.Target, Scope: b.Scope, Event: e, Input: input, Status: "ready", Attempt: 1, Created: time.Now().UTC()}
 	if b.Spec.Manual {
 		d.Status = "held"
 	}
@@ -334,11 +338,13 @@ func (j *Journal) List(scope string) []Delivery {
 // silently returned nil for a value encoding/json could not marshal,
 // hiding live bindings from callers.)
 func cloneBinding(b Binding) Binding {
+	b.Metadata = slices.Clone(b.Metadata)
 	b.Spec = cloneSpec(b.Spec)
 	return b
 }
 
 func cloneDelivery(d Delivery) Delivery {
+	d.Metadata = slices.Clone(d.Metadata)
 	d.Event.Causation = slices.Clone(d.Event.Causation)
 	d.Event.Tracks = slices.Clone(d.Event.Tracks)
 	d.Event.Data = slices.Clone(d.Event.Data)
@@ -406,7 +412,7 @@ func (j *Journal) Transition(ctx context.Context, scope, id, from, to, message s
 			if !ok || b.Target != d.Target {
 				return fmt.Errorf("trigger: original binding target is unavailable")
 			}
-			d.Revision = b.Revision
+			d.Revision, d.Metadata = b.Revision, b.Metadata
 			d.Attempt++
 		}
 		s.Deliveries[id] = d
