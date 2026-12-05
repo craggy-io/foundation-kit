@@ -103,3 +103,13 @@ func unlock(f *os.File) error {
 	}
 	return err
 }
+
+func readFile(path string) ([]byte, error) {
+	for wait := 10 * time.Millisecond; ; wait *= 2 {
+		data, err := os.ReadFile(path)
+		if err == nil || !transient(err) || wait > time.Second {
+			return data, err
+		}
+		time.Sleep(wait)
+	}
+}

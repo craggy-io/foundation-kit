@@ -53,3 +53,5 @@ func tryLock(f *os.File) (bool, error) {
 }
 
 func unlock(f *os.File) error { return syscall.Flock(int(f.Fd()), syscall.LOCK_UN) }
+
+func readFile(path string) ([]byte, error) { return os.ReadFile(path) }
