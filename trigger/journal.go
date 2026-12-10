@@ -191,7 +191,11 @@ func (j *Journal) Replace(ctx context.Context, bindings []Binding) error {
 			next[b.ID] = b
 			if b.Spec.Clock != nil {
 				deadlines[b.ID] = s.Next[b.ID]
-				if deadlines[b.ID].IsZero() || !reflect.DeepEqual(s.Bindings[b.ID].Spec.Clock, b.Spec.Clock) {
+				old, existed := s.Bindings[b.ID]
+				// A binding being enabled again starts its schedule from
+				// now: the time it was due while off is not owed.
+				enabled := existed && old.Disabled && !b.Disabled
+				if deadlines[b.ID].IsZero() || enabled || !reflect.DeepEqual(old.Spec.Clock, b.Spec.Clock) {
 					deadlines[b.ID] = b.Spec.Clock.Next(time.Now().UTC())
 				}
 			}
@@ -272,7 +276,8 @@ func admit(s *journalState, b Binding, e event.Envelope) {
 }
 
 // Tick persists due timer occurrences and their next deadline atomically.
-// Missed intervals coalesce into one occurrence after restart; cron is UTC.
+// Missed intervals coalesce into one occurrence after restart; cron is read
+// in its source's zone. A binding enabled again is due afresh from then.
 func (j *Journal) Tick(ctx context.Context, now time.Time) error {
 	j.mu.Lock()
 	if j.closed {
@@ -318,6 +323,19 @@ func (j *Journal) Bindings(scope string) []Binding {
 	}
 	slices.SortFunc(out, func(a, b Binding) int { return strings.Compare(a.ID, b.ID) })
 	return out
+}
+
+// Due returns when an enabled clock binding is next due, as the journal
+// holds it; ok is false for an unknown, disabled or non-clock binding.
+func (j *Journal) Due(id string) (at time.Time, ok bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	b, found := j.state.Bindings[id]
+	at = j.state.Next[id]
+	if !found || b.Disabled || b.Spec.Clock == nil || at.IsZero() {
+		return time.Time{}, false
+	}
+	return at, true
 }
 
 // List returns detached admissions for exactly one scope, oldest first.
