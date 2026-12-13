@@ -168,6 +168,68 @@ func Lookup[T any](c *Catalog, k *kind.Kind[T], id string) (Definition[T], bool)
 	return Get(c, k, ref)
 }
 
+// CatalogEntry is a type-erased view of one effective definition in a Catalog,
+// allowing hosts and UIs to reflect over every loaded kind and contribution
+// without hardcoding a per-kind switch.
+type CatalogEntry struct {
+	Ref      Ref
+	Kind     kind.ID
+	Owner    Identity
+	Metadata Metadata
+	Value    any
+}
+
+// Entries returns every effective definition in c, sorted by Ref, skipping
+// overridden targets (whose replacements appear under their own Refs).
+func (c *Catalog) Entries() []CatalogEntry {
+	if c == nil {
+		return nil
+	}
+	out := make([]CatalogEntry, 0, len(c.order))
+	for _, ref := range c.order {
+		if _, overridden := c.overrides[ref]; overridden {
+			continue
+		}
+		stored, ok := c.definitions[ref]
+		if !ok {
+			continue
+		}
+		out = append(out, CatalogEntry{
+			Ref:      ref,
+			Kind:     stored.kind,
+			Owner:    stored.owner,
+			Metadata: stored.metadata.clone(),
+			Value:    stored.value,
+		})
+	}
+	return out
+}
+
+// Kinds returns every distinct kind.ID present in c's effective definitions,
+// sorted lexicographically by string representation.
+func (c *Catalog) Kinds() []kind.ID {
+	if c == nil {
+		return nil
+	}
+	seen := map[kind.ID]bool{}
+	var out []kind.ID
+	for _, ref := range c.order {
+		if _, overridden := c.overrides[ref]; overridden {
+			continue
+		}
+		stored, ok := c.definitions[ref]
+		if !ok || seen[stored.kind] {
+			continue
+		}
+		seen[stored.kind] = true
+		out = append(out, stored.kind)
+	}
+	slices.SortFunc(out, func(a, b kind.ID) int {
+		return strings.Compare(a.String(), b.String())
+	})
+	return out
+}
+
 // Overrides returns every replacement Load applied, from Options.Overrides and from
 // expanding Options.BundleOverrides, sorted by Target. A consumer can use it to
 // report which definitions are shadowed.
