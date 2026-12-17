@@ -249,7 +249,7 @@ func (t *taker) copyFile(p string) error {
 		return errStop
 	}
 	t.total += int64(len(data))
-	t.snap.files[p] = data
+	t.snap.files[p] = share(data)
 	return nil
 }
 
