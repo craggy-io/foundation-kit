@@ -109,7 +109,7 @@ type ChoiceSpec struct {
 	Choices []ChoiceOption
 }
 
-// StringSpec declares a one-line text setting, such as a path, URL or credential.
+// StringSpec declares a text setting, such as a path, URL or credential.
 type StringSpec struct {
 	Meta
 	Default string
@@ -120,6 +120,10 @@ type StringSpec struct {
 
 	// Secret values are never served: Info.HasValue says whether there is one.
 	Secret bool
+
+	// Multiline permits embedded line breaks, for example in a PEM document.
+	// By default a stored string must be a single line.
+	Multiline bool
 }
 
 // Info is one setting as a UI sees it: its declaration plus its current state. A UI can
@@ -148,9 +152,10 @@ type Info struct {
 	Env    []string `json:"env,omitempty"`
 	EnvVar string   `json:"envVar,omitempty"`
 
-	Origin   Origin `json:"origin"`
-	Secret   bool   `json:"secret,omitempty"`
-	HasValue bool   `json:"hasValue,omitempty"`
+	Origin    Origin `json:"origin"`
+	Secret    bool   `json:"secret,omitempty"`
+	HasValue  bool   `json:"hasValue,omitempty"`
+	Multiline bool   `json:"multiline,omitempty"`
 
 	// StoredError says why a stored value wasn't applied, because it no longer fits the
 	// declaration. The setting uses its fallback until the user sets or resets it.
@@ -276,6 +281,7 @@ func String(s *Store, spec StringSpec) Setting[string] {
 	info := spec.info(TypeString)
 	info.Default = mustJSON(spec.Default)
 	info.Secret, info.Env = spec.Secret, slices.Clone(spec.Env)
+	info.Multiline = spec.Multiline
 	fallback := spec.Default
 	for _, name := range spec.Env {
 		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
@@ -289,7 +295,10 @@ func String(s *Store, spec StringSpec) Setting[string] {
 			return nil, invalidf("%s takes text", spec.Key)
 		}
 		v = strings.TrimSpace(v)
-		if strings.ContainsAny(v, "\r\n\x00") {
+		if strings.IndexByte(v, 0) >= 0 {
+			return nil, invalidf("%s cannot contain NUL", spec.Key)
+		}
+		if !spec.Multiline && strings.ContainsAny(v, "\r\n") {
 			return nil, invalidf("%s takes one line of text", spec.Key)
 		}
 		if len(v) > maxStringBytes {

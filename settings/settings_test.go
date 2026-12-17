@@ -37,6 +37,32 @@ func tempPath(t *testing.T) string {
 
 func raw(s string) json.RawMessage { return json.RawMessage(s) }
 
+func TestMultilineString(t *testing.T) {
+	path := tempPath(t)
+	s := open(t, path)
+	spec := settings.StringSpec{Meta: meta("settings.pem"), Secret: true, Multiline: true}
+	key := settings.String(s, spec)
+	const pem = "-----BEGIN TEST-----\r\nprivate-value\n-----END TEST-----"
+	input, _ := json.Marshal(pem + "\n")
+	info, err := s.Set(ctx, spec.Key, input)
+	if err != nil || !info.Multiline || !info.HasValue || len(info.Value) != 0 || len(info.Default) != 0 || key.Get() != pem {
+		t.Fatal("multiline secret was rejected, changed or exposed")
+	}
+	if settings.String(open(t, path), spec).Get() != pem {
+		t.Fatal("internal newlines did not survive reopening")
+	}
+	for _, invalid := range []string{pem + "\x00", strings.Repeat("X", 4097)} {
+		b, _ := json.Marshal(invalid)
+		if _, err := s.Set(ctx, spec.Key, b); !errors.Is(err, settings.ErrInvalid) || strings.Contains(err.Error(), "private-value") || key.Get() != pem {
+			t.Fatal("invalid value was accepted or disclosed")
+		}
+	}
+	plain := settings.String(s, settings.StringSpec{Meta: meta("settings.plain")})
+	if _, err := s.Set(ctx, "settings.plain", input); !errors.Is(err, settings.ErrInvalid) || plain.Get() != "" {
+		t.Fatal("single line default changed")
+	}
+}
+
 // memory is a Storage that can be made to fail.
 type memory struct {
 	data              []byte

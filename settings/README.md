@@ -73,6 +73,8 @@ Values stored for keys that nothing has declared are also kept, so that turning 
 
 ## Secrets
 
+String settings accept one line by default. Set `StringSpec.Multiline` for values such as PEM keys and certificates. Stored text retains internal line breaks, trims surrounding whitespace and rejects NUL and values over 4096 bytes. UIs can inspect `Info.Multiline` to choose a suitable editor.
+
 A `StringSpec` with `Secret: true` never serves its value: `Info.Value` and `Info.Default` are empty, and `Info.HasValue` says whether it has one. Errors don't include the value either.
 
 **Secrets aren't encrypted.** Storage holds them in plain text. `File` creates its file readable only by its owner on platforms with Unix permissions. If that isn't enough, leave the value in the environment or provide your own `Storage`.
@@ -88,7 +90,7 @@ To keep the values elsewhere, implement `Storage`, whose `Write` must replace th
 Already working and tested:
 
 - `New`, `Store`, `File` and `Storage`
-- `Int`, `Bool`, `Choice` and `String`
+- `Int`, `Bool`, `Choice` and `String` including opt-in multiline strings
 - `List`, `Get`, `Set` and `Reset`
 
 Extracted from `cclab-platform`'s `core/settings`, which hasn't moved to this package yet. It will need these changes when it does:

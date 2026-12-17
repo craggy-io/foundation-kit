@@ -38,10 +38,10 @@ const (
 // Limits bounds what one bundle may contain. These are errors rather than truncation.
 // A zero field means no limit.
 type Limits struct {
-	MaxFiles           int   // counts every file, including assets
-	MaxFileBytes       int64 // applies only to files held in memory, not to assets
-	MaxTotalBytes      int64 // applies only to files held in memory, not to assets
-	MaxAssetBytes      int64 // one asset's size
+	MaxFiles            int   // counts every file, including assets
+	MaxFileBytes        int64 // applies only to files held in memory, not to assets
+	MaxTotalBytes       int64 // applies only to files held in memory, not to assets
+	MaxAssetBytes       int64 // one asset's size
 	MaxAssetsTotalBytes int64 // every asset's size together
 }
 
@@ -105,8 +105,8 @@ type taker struct {
 	snap   *Snapshot
 	diags  []Diagnostic
 
-	files      int
-	total      int64
+	files       int
+	total       int64
 	assetsTotal int64
 }
 
