@@ -9,6 +9,9 @@ import (
 
 // Contribution is one entry declared in a manifest, as presented to its Compiler.
 type Contribution struct {
+	// Section is contracts, resources or attachments in grouped v2 manifests.
+	// It is empty for the original v1 format.
+	Section  string
 	Ref      Ref
 	Kind     kind.ID
 	Bundle   Identity

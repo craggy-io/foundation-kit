@@ -20,8 +20,9 @@ const (
 	// FileName is the manifest's name. It must be at the root of the bundle.
 	FileName = "bundle.yaml"
 
-	// APIVersion is the only manifest format version supported so far.
-	APIVersion = "craggy.io/bundle/v1"
+	// APIVersion is the original flat manifest format.
+	APIVersion     = "craggy.io/bundle/v1"
+	GroupedVersion = "craggy.io/bundle/v2"
 
 	// AssetsDir is the directory at the bundle root that holds assets.
 	AssetsDir = "assets"
@@ -68,6 +69,9 @@ type Manifest struct {
 	Application   *Contribution  `yaml:"application,omitempty"`
 	Dependencies  []Dependency   `yaml:"dependencies,omitempty"`
 	Contributions []Contribution `yaml:"contributions,omitempty"`
+	Contracts     []Declaration  `yaml:"contracts,omitempty"`
+	Resources     []Declaration  `yaml:"resources,omitempty"`
+	Attachments   []Declaration  `yaml:"attachments,omitempty"`
 	DataSchemas   []DataSchema   `yaml:"data_schemas,omitempty"`
 }
 
@@ -98,6 +102,20 @@ type DataSchemaProducer struct {
 
 // Entries returns the bundle's one application or its contribution list.
 func (m *Manifest) Entries() []Contribution {
+	if m.APIVersion == GroupedVersion {
+		out := make([]Contribution, 0, len(m.Contracts)+len(m.Resources)+len(m.Attachments))
+		for _, group := range []struct {
+			name    string
+			entries []Declaration
+		}{
+			{"contracts", m.Contracts}, {"resources", m.Resources}, {"attachments", m.Attachments},
+		} {
+			for _, item := range group.entries {
+				out = append(out, Contribution{ID: item.ID, Kind: item.Format, Path: item.Path, Assets: item.Assets, Line: item.Line, Section: group.name})
+			}
+		}
+		return out
+	}
 	if m.Application != nil {
 		return []Contribution{*m.Application}
 	}
@@ -106,6 +124,21 @@ func (m *Manifest) Entries() []Contribution {
 
 // SetEntries keeps the single-application form when an edit still has one entry.
 func (m *Manifest) SetEntries(entries []Contribution) {
+	if m.APIVersion == GroupedVersion {
+		m.Contracts, m.Resources, m.Attachments = nil, nil, nil
+		for _, item := range entries {
+			d := Declaration{ID: item.ID, Format: item.Kind, Path: item.Path, Assets: item.Assets, Line: item.Line}
+			switch item.Section {
+			case "contracts":
+				m.Contracts = append(m.Contracts, d)
+			case "attachments":
+				m.Attachments = append(m.Attachments, d)
+			default:
+				m.Resources = append(m.Resources, d)
+			}
+		}
+		return
+	}
 	if m.Application != nil && len(entries) == 1 {
 		m.Application = &entries[0]
 		m.Contributions = nil
@@ -131,12 +164,23 @@ type Dependency struct {
 	Digest string `yaml:"digest,omitempty"` // optional pin to exact content
 }
 
+// Declaration is a file-backed v2 contract, resource or supporting attachment.
+// Format identifies the compiler. The consumer owns the content semantics.
+type Declaration struct {
+	ID     string   `yaml:"id"`
+	Format string   `yaml:"format"`
+	Path   string   `yaml:"path"`
+	Assets []string `yaml:"assets,omitempty"`
+	Line   int      `yaml:"-"`
+}
+
 // Contribution declares one entry in the bundle.
 type Contribution struct {
-	ID     string   `yaml:"id"`               // required; unique within the bundle
-	Kind   string   `yaml:"kind"`             // required; kind.ParseID validates its form
-	Path   string   `yaml:"path"`             // required; relative to the bundle root, outside assets/
-	Assets []string `yaml:"assets,omitempty"` // optional; relative to the bundle root, under assets/
+	Section string   `yaml:"-"`
+	ID      string   `yaml:"id"`               // required; unique within the bundle
+	Kind    string   `yaml:"kind"`             // required; kind.ParseID validates its form
+	Path    string   `yaml:"path"`             // required; relative to the bundle root, outside assets/
+	Assets  []string `yaml:"assets,omitempty"` // optional; relative to the bundle root, under assets/
 
 	// Line is where the contribution starts in bundle.yaml, for diagnostics.
 	Line int `yaml:"-"`
@@ -174,9 +218,21 @@ func Parse(data []byte) (*Manifest, []Diagnostic) {
 	}
 
 	m := &Manifest{}
-	var sawAPIVersion, sawMetadata, sawApplication, sawContributions bool
+	var sawAPIVersion, sawMetadata, sawApplication, sawContributions, grouped bool
+	group := func(name string, dst *[]Declaration) func(*strictyaml.Node) {
+		return func(n *strictyaml.Node) {
+			grouped = true
+			p.each(n, name, func(item *strictyaml.Node, at string) {
+				c := p.entry(item, at, "format")
+				*dst = append(*dst, Declaration{ID: c.ID, Format: c.Kind, Path: c.Path, Assets: c.Assets, Line: c.Line})
+			})
+		}
+	}
 	p.fields(root, "the manifest", map[string]func(*strictyaml.Node){
-		"apiVersion": func(n *strictyaml.Node) { sawAPIVersion = true; m.APIVersion = p.str(n, "apiVersion") },
+		"contracts":   group("contracts", &m.Contracts),
+		"resources":   group("resources", &m.Resources),
+		"attachments": group("attachments", &m.Attachments),
+		"apiVersion":  func(n *strictyaml.Node) { sawAPIVersion = true; m.APIVersion = p.str(n, "apiVersion") },
 		"metadata": func(n *strictyaml.Node) {
 			sawMetadata = true
 			p.metadata(n, &m.Metadata)
@@ -229,6 +285,12 @@ func Parse(data []byte) (*Manifest, []Diagnostic) {
 	switch {
 	case !sawAPIVersion:
 		p.at(root, codeInvalid, "", "apiVersion is required")
+	case m.APIVersion == GroupedVersion:
+		if sawApplication || sawContributions {
+			p.at(root, codeInvalid, "", "v2 requires contracts, resources or attachments instead of application or contributions")
+		}
+	case m.APIVersion == APIVersion && grouped:
+		p.at(root, codeInvalid, "", "contracts, resources and attachments require craggy.io/bundle/v2")
 	case m.APIVersion != APIVersion && m.APIVersion != "":
 		p.at(root, codeInvalid, "", fmt.Sprintf("apiVersion %q is not supported, want %q", m.APIVersion, APIVersion))
 	}
@@ -407,11 +469,15 @@ func (p *parser) dependency(n *strictyaml.Node, at string) Dependency {
 }
 
 func (p *parser) contribution(n *strictyaml.Node, at string) Contribution {
+	return p.entry(n, at, "kind")
+}
+
+func (p *parser) entry(n *strictyaml.Node, at, format string) Contribution {
 	c := Contribution{Line: n.Line}
 	var assetNodes []*strictyaml.Node
 	p.fields(n, at, map[string]func(*strictyaml.Node){
 		"id":   func(v *strictyaml.Node) { c.ID = p.str(v, at+".id") },
-		"kind": func(v *strictyaml.Node) { c.Kind = p.str(v, at+".kind") },
+		format: func(v *strictyaml.Node) { c.Kind = p.str(v, at+"."+format) },
 		"path": func(v *strictyaml.Node) { c.Path = p.str(v, at+".path") },
 		"assets": func(v *strictyaml.Node) {
 			p.each(v, at+".assets", func(item *strictyaml.Node, itemAt string) {
@@ -430,7 +496,7 @@ func (p *parser) contribution(n *strictyaml.Node, at string) Contribution {
 		p.at(n, codeInvalid, c.ID, fmt.Sprintf("%s.id %q is invalid: %s", at, c.ID, idRule))
 	}
 	if c.Kind == "" {
-		p.at(n, codeInvalid, c.ID, at+".kind is required")
+		p.at(n, codeInvalid, c.ID, at+"."+format+" is required")
 	}
 	switch {
 	case c.Path == "":

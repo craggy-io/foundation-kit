@@ -12,6 +12,8 @@ Kinds are declared in the [`kind`](../kind/README.md) package. Terms used here a
 
 ## Bundle layout
 
+The grouped format `apiVersion: craggy.io/bundle/v2` accepts `contracts`, `resources` and `attachments` sequences. Each item declares `id`, `format` (a versioned kind), `path` and optional `assets`. The compiler receives the section name in `Contribution.Section`. IDs are unique across all sections. The consumer validates which formats it accepts in each section. Editing preserves the section of existing items and adds new items to resources. The original v1 format continues to use `application` or `contributions` with `kind`. Mixing formats is an error.
+
 A bundle is a directory with exactly one `bundle.yaml`, at its root. **Every bundle needs a real `bundle.yaml` on disk** (or in its embedded file system): a folder without one isn't a bundle, and nothing in the kit generates a manifest from a folder layout or file names, including `Live.Install`. `Live.Edit` writes one only from the entries its caller names. Assets go in an `assets/` directory at the root. Everything else is laid out however suits the author, because the manifest gives each entry's path.
 
 ```text

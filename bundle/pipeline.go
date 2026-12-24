@@ -381,7 +381,7 @@ func (l *loader) compileAll(ctx context.Context, bundles []*loadedBundle) {
 				dependencies: depKey.String(), kind: id, contribution: mc.ID}
 			b.defs[i] = compiledDefinition{ref: ref, kind: l.compilers[id].Kind(), assets: assets, metadata: b.metadata, key: key}
 			j := &job{bundle: b, index: i, comp: l.compilers[id], c: Contribution{
-				Ref: ref, Kind: id, Bundle: b.identity, Metadata: b.metadata.clone(), Path: mc.Path, Files: files, Assets: slices.Clone(assets),
+				Ref: ref, Kind: id, Bundle: b.identity, Metadata: b.metadata.clone(), Path: mc.Path, Files: files, Assets: slices.Clone(assets), Section: mc.Section,
 				dependencies: deps,
 			}}
 			if l.prev != nil {
