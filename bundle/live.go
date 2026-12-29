@@ -194,7 +194,8 @@ func (l *Live) install(ctx context.Context, dir string, files fs.FS) (Identity, 
 	if err != nil {
 		return Identity{}, fmt.Errorf("bundle: install: %w", err)
 	}
-	defer os.RemoveAll(stage)
+	m := move{stage: stage}
+	defer m.cleanup()
 	candidate := filepath.Join(stage, "bundle")
 	if err := os.CopyFS(candidate, snapshot.Visible(files)); err != nil {
 		return Identity{}, fmt.Errorf("bundle: install: copying files: %w", err)
@@ -205,8 +206,8 @@ func (l *Live) install(ctx context.Context, dir string, files fs.FS) (Identity, 
 		return Identity{}, err
 	}
 	final := filepath.Join(dir, id)
-	m := move{stage: stage, final: final}
-	if err := m.in(candidate); err != nil {
+	m.final = final
+	if err := m.in(ctx, candidate); err != nil {
 		return Identity{}, err
 	}
 	o, err := l.loadOptions(ctx)
@@ -253,9 +254,9 @@ func (l *Live) uninstall(ctx context.Context, dir, id string) error {
 	if err != nil {
 		return fmt.Errorf("bundle: uninstall: %w", err)
 	}
-	defer os.RemoveAll(stage)
 	m := move{stage: stage, final: final}
-	if err := m.in(""); err != nil {
+	defer m.cleanup()
+	if err := m.in(ctx, ""); err != nil {
 		return err
 	}
 	o, err := l.loadOptions(ctx)
@@ -400,14 +401,21 @@ type move struct {
 	stage, final string
 	previous     string // where the previous folder was kept, if there was one
 	placed       bool   // whether a new folder was moved to final
+	keepPrevious bool   // rollback failed, so stage holds the only previous copy
+}
+
+func (m *move) cleanup() {
+	if !m.keepPrevious {
+		_ = os.RemoveAll(m.stage)
+	}
 }
 
 // in moves any folder at final aside, then moves candidate to final, unless
 // candidate is "".
-func (m *move) in(candidate string) error {
+func (m *move) in(ctx context.Context, candidate string) error {
 	if _, err := os.Lstat(m.final); err == nil {
 		m.previous = filepath.Join(m.stage, "previous")
-		if err := os.Rename(m.final, m.previous); err != nil {
+		if err := renameDirectory(ctx, m.final, m.previous); err != nil {
 			m.previous = ""
 			return fmt.Errorf("bundle: moving %s aside: %w", m.final, err)
 		}
@@ -417,7 +425,7 @@ func (m *move) in(candidate string) error {
 	if candidate == "" {
 		return nil
 	}
-	if err := os.Rename(candidate, m.final); err != nil {
+	if err := renameDirectory(ctx, candidate, m.final); err != nil {
 		return m.rollback(fmt.Errorf("bundle: moving %s into place: %w", m.final, err))
 	}
 	m.placed = true
@@ -426,15 +434,18 @@ func (m *move) in(candidate string) error {
 
 // rollback undoes in, and returns cause joined with any error doing so.
 func (m *move) rollback(cause error) error {
+	// Restore the previous version even if cancellation caused the rollback.
+	ctx := context.Background()
 	errs := []error{cause}
 	if m.placed {
-		if err := os.Rename(m.final, filepath.Join(m.stage, "rejected")); err != nil {
+		if err := renameDirectory(ctx, m.final, filepath.Join(m.stage, "rejected")); err != nil {
 			errs = append(errs, fmt.Errorf("bundle: rolling back %s: %w", m.final, err))
 		}
 	}
 	if m.previous != "" {
-		if err := os.Rename(m.previous, m.final); err != nil {
-			errs = append(errs, fmt.Errorf("bundle: restoring the previous %s: %w", m.final, err))
+		if err := renameDirectory(ctx, m.previous, m.final); err != nil {
+			m.keepPrevious = true
+			errs = append(errs, fmt.Errorf("bundle: restoring %s from retained copy %s: %w", m.final, m.previous, err))
 		}
 	}
 	return errors.Join(errs...)

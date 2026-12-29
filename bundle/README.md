@@ -403,7 +403,7 @@ Working and tested:
 - `Load`, with every stage above, and `Options`, `Override`, `BundleOverride` (chains, cycles, unknown owners)
 - Global kinds through `kind.Global`, `bundle.id_conflict` and `Lookup`
 - `Contribution.Dependency`
-- `Live`: `NewLive`, `Catalog`, `Reload`, `Run`, `Subscribe`, `Install`, `Uninstall`, `Edit`, with compile reuse, tested under `-race`
+- `Live`: `NewLive`, `Catalog`, `Reload`, `Run`, `Subscribe`, `Install`, `Uninstall`, `Edit`, with compile reuse, tested under `-race`. Windows directory moves retry brief access or sharing conflicts during installation and rollback. If restoration fails, the error identifies the retained previous copy.
 - `Children`
 - `Dir`, through `os.OpenRoot`, and `Embedded`
 - `Catalog`, `Catalog.Digest`, `Catalog.Owners`, `Catalog.Files`, `Catalog.Explain`, `Catalog.Overrides`, `All` and `Get`
