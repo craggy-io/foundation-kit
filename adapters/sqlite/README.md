@@ -30,6 +30,34 @@ Every connection gets:
 
 `Pragmas` adds anything else, such as `"cache_size(-20000)"`. The path is escaped into a `file:` URI, so paths containing `?`, `#` or `%` work. `":memory:"` opens a private in-memory database.
 
+## Queries the program didn't write
+
+```go
+c, err := sqlite.OpenConfined(ctx, "var/app.db", sqlite.Confinement{})
+
+err = c.Query(ctx, userSQL, func(rows *sql.Rows) error {
+	for rows.Next() { /* scan */ }
+	return nil
+})
+```
+
+`OpenConfined` is for SQL that comes from a person or an agent. SQLite itself holds each query to reading the database's own tables and views, so nothing depends on the caller having parsed the text correctly:
+
+| Refused | By |
+| --- | --- |
+| A write, a schema change, a transaction statement, `VACUUM` | SQLite's authorizer, and the file is opened `mode=ro` with `query_only` |
+| `ATTACH` and `DETACH` | the authorizer, and the attached-database limit is 0 |
+| Every `PRAGMA` and `pragma_*` table, except reading `data_version`, which full-text search needs | the authorizer |
+| `sqlite_dbpage`, `dbstat` and SQLite's other internal tables, apart from the schema and statistics | the authorizer |
+| A function outside the allowed built-ins, such as `load_extension` | the authorizer |
+| A string, blob or row over `MaxValueBytes` (16 MiB), query text over `MaxSQLBytes` (64 KiB) | SQLite's per-connection limits |
+| Deep expressions, long compound selects, wide results, long `LIKE` patterns | fixed per-connection limits |
+| A query that runs past `Timeout` (5s), rows read included | the context deadline, which interrupts SQLite |
+
+The connection is also in SQLite's defensive mode with `trusted_schema` off, and a view is checked like the query that reads it. Every connection of the pool is confined before each query. `Query` doesn't cap how many rows or bytes `read` takes: stop reading when you have enough.
+
+The allowed functions are listed in `confined.go`. A test compares that list with what the driver offers, so after a driver upgrade a new function fails the test until it is allowed or refused.
+
 ## Migrating
 
 ```go
@@ -46,5 +74,5 @@ err := sqlite.Migrate(ctx, db, schema)
 
 ## Implementation status
 
-- Working: `Open`, `DSN`, `Migrate`, `Exec`, `Version`.
+- Working: `Open`, `DSN`, `Migrate`, `Exec`, `Version`, `OpenConfined`.
 - Windows paths with a drive letter are mapped to `file:/C:/...` but haven't been tested on Windows yet.

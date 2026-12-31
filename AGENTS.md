@@ -33,6 +33,7 @@ This kit is early, so check before relying on anything:
 | Publish events as a signed static log, or follow and filter one over HTTP | [`eventlog`](eventlog/README.md) |
 | Declare states and transitions, check them, and move a state through them | [`statemachine`](statemachine/README.md) |
 | Open and migrate a SQLite database | [`adapters/sqlite`](adapters/sqlite/README.md) |
+| Run SQL the program didn't write, held to reading by SQLite | `sqlite.OpenConfined` in [`adapters/sqlite`](adapters/sqlite/README.md) |
 
 ## Layers
 

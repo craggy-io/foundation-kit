@@ -17,6 +17,9 @@
 //   - Writable connections begin transactions with BEGIN IMMEDIATE, so a
 //     transaction takes the write lock up front instead of failing with SQLITE_BUSY
 //     halfway through.
+//   - A query on a Confined database can't write, attach a file, run a PRAGMA,
+//     call a function outside a fixed set, or build a value over its size limit,
+//     whatever its text says: SQLite's authorizer and limits refuse it.
 //   - Migrate applies each schema step at most once, in its own transaction,
 //     even with several processes migrating at once. A database whose schema is
 //     newer than the program fails with ErrNewerSchema instead of being touched.
@@ -30,6 +33,8 @@
 // # Exported names
 //
 //	Open, Options              open a database
+//	OpenConfined, Confined,    open a database for queries the program
+//	Confinement                didn't write, held to reading by SQLite
 //	DSN                        the data source name Open uses
 //	Synchronous, SyncFull,     how hard commits wait for the disk
 //	SyncNormal
@@ -92,8 +97,11 @@ type Options struct {
 //
 // The parent directory must already exist.
 func Open(ctx context.Context, path string, opts Options) (*sql.DB, error) {
+	return openDSN(ctx, path, DSN(path, opts), opts)
+}
+
+func openDSN(ctx context.Context, path, dsn string, opts Options) (*sql.DB, error) {
 	memory := path == ":memory:"
-	dsn := DSN(path, opts)
 	db, err := sql.Open(driver.Name, dsn)
 	if err != nil {
 		return nil, fmt.Errorf("sqlite: open %s: %w", path, err)
